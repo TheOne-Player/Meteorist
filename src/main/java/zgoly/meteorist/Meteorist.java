@@ -49,21 +49,21 @@ import zgoly.meteorist.modules.zaimbot.ZAimbot;
 import java.util.Random;
 
 public class Meteorist extends MeteorAddon {
-    public static final Logger LOG = LoggerFactory.getLogger("Meteorist");
+    public static final Logger LOG = LoggerFactory.getLogger("Meterorist-One");
 
-    public static final Category CATEGORY = new Category("Meteorist", Items.FIRE_CHARGE::getDefaultInstance);
-    public static final Category DEV_CATEGORY = new Category("MeteoristDev", Items.REPEATING_COMMAND_BLOCK::getDefaultInstance);
+    public static final Category CATEGORY = new Category("Meterorist-One", Items.FIRE_CHARGE::getDefaultInstance);
+    public static final Category DEV_CATEGORY = new Category("Meterorist-One Dev", Items.REPEATING_COMMAND_BLOCK::getDefaultInstance);
 
-    public static final HudGroup HUD_GROUP = new HudGroup("Meteorist");
+    public static final HudGroup HUD_GROUP = new HudGroup("Meterorist-One");
     private static final String[] MESSAGES = {
-            "Meteorist is coming",
-            "Meteorist enabled",
-            "Meteorist is here",
-            "Meteorist will save us",
-            "Meteorist joined the game",
-            "Meteorist is ready to go",
-            "Meteorist is on the move",
-            "Meteorist... Was never real?"
+            "Meterorist-One is coming",
+            "Meterorist-One enabled",
+            "Meterorist-One is here",
+            "Meterorist-One will save us",
+            "Meterorist-One joined the game",
+            "Meterorist-One is ready to go",
+            "Meterorist-One is on the move",
+            "Meterorist-One... Was never real?"
     };
 
     public static String MOD_ID = "meteorist";
@@ -174,12 +174,12 @@ public class Meteorist extends MeteorAddon {
 
     @Override
     public String getWebsite() {
-        return "https://github.com/Zgoly/Meteorist";
+        return "https://github.com/TheOne-Player/Meteorist";
     }
 
     @Override
     public GithubRepo getRepo() {
-        return new GithubRepo("zgoly", "meteorist");
+        return new GithubRepo("TheOne-Player", "Meteorist");
     }
 
     @Override
@@ -191,6 +191,6 @@ public class Meteorist extends MeteorAddon {
 
     @Override
     public String getPackage() {
-        return getRepo().owner() + "." + getRepo().name();
+        return "zgoly.meteorist";
     }
 }

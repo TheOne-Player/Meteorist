@@ -2,16 +2,16 @@
   "schemaVersion": 1,
   "id": "meteorist",
   "version": "${version}",
-  "name": "Meteorist",
-  "description": "Meteorist is a handy multi-tool add-on for Meteor Client, packed with utilities for everyday gameplay.",
+  "name": "Meterorist-One",
+  "description": "Meterorist-One is a continuation of the archived Meteorist project — a handy multi-tool add-on for Meteor Client, packed with utilities for everyday gameplay.",
   "authors": [
+    "TheOne-Player",
     "Zgoly"
   ],
   "contact": {
-    "homepage": "https://meteorist.pages.dev",
-    "sources": "https://github.com/Zgoly/Meteorist",
-    "issues": "https://github.com/Zgoly/Meteorist/issues",
-    "discord": "https://dsc.gg/zgoly"
+    "homepage": "https://github.com/TheOne-Player/Meteorist",
+    "sources": "https://github.com/TheOne-Player/Meteorist",
+    "issues": "https://github.com/TheOne-Player/Meteorist/issues"
   },
   "icon": "assets/meteorist/icon.png",
   "license": "MIT",
@@ -28,11 +28,6 @@
     "meteorist.mixins.json"
   ],
   "custom": {
-    "modmenu": {
-      "links": {
-        "modmenu.discord": "https://dsc.gg/zgoly"
-      }
-    },
     "meteor-client:color": "0,128,255",
     "meteorist:commit": "${commit}"
   },

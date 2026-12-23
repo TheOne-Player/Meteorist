@@ -29,8 +29,12 @@ import net.minecraft.world.entity.monster.zombie.ZombifiedPiglin;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
 import zgoly.meteorist.Meteorist;
 import zgoly.meteorist.utils.MeteoristUtils;
 
@@ -105,6 +109,12 @@ public class ZKillaura extends Module {
             .name("ignore-walls")
             .description("Whether or not to attack mobs through walls.")
             .defaultValue(false)
+            .build()
+    );
+    private final Setting<Boolean> preventCobwebHits = sgFilter.add(new BoolSetting.Builder()
+            .name("prevent-cobweb-hits")
+            .description("Prevents attacking targets through cobwebs.")
+            .defaultValue(true)
             .build()
     );
     private final Setting<OperationMode> itemFilteringMode = sgFilter.add(new EnumSetting.Builder<OperationMode>()
@@ -194,7 +204,20 @@ public class ZKillaura extends Module {
     private final Setting<Boolean> sprintReset = sgAttack.add(new BoolSetting.Builder()
             .name("sprint-reset")
             .description("Stops sprinting just before a falling attack and re-engages it after if moving forward, guaranteeing a critical hit.")
+            .defaultValue(false)
+            .build()
+    );
+    private final Setting<Boolean> respectOffhandUse = sgAttack.add(new BoolSetting.Builder()
+            .name("respect-offhand-use")
+            .description("Prevents attacking while actively using an item in your offhand (e.g. eating a golden apple).")
             .defaultValue(true)
+            .build()
+    );
+    private final Setting<Boolean> allowOffhandShield = sgAttack.add(new BoolSetting.Builder()
+            .name("allow-offhand-shield")
+            .description("Allows attacking while holding an offhand shield up by briefly dropping the shield, attacking, and re-engaging it.")
+            .defaultValue(true)
+            .visible(respectOffhandUse::get)
             .build()
     );
 
@@ -330,6 +353,8 @@ public class ZKillaura extends Module {
     private void onTick(TickEvent.Pre event) {
         if (mc.player.isDeadOrDying() || mc.level == null) return;
 
+        if (isBlockedByOffhandUse()) return;
+
         Item held = mc.player.getMainHandItem().getItem();
         if (!(itemFilteringMode.get() == OperationMode.Whitelist
                 ? itemWhitelist.get().contains(held)
@@ -337,6 +362,8 @@ public class ZKillaura extends Module {
 
         HitResult hitResult = MeteoristUtils.getCrosshairTarget(mc.player, range.get(), ignoreWalls.get(), this::entityCheck);
         if (hitResult == null || hitResult.getType() != HitResult.Type.ENTITY) return;
+
+        if (preventCobwebHits.get() && isBlockedByCobweb(hitResult.getLocation())) return;
 
         Entity entity = ((EntityHitResult) hitResult).getEntity();
         LivingEntity livingEntity = entity instanceof LivingEntity ? (LivingEntity) entity : null;
@@ -374,8 +401,7 @@ public class ZKillaura extends Module {
                 if (hitTimer-- > 0) break attackState;
 
                 if (livingEntity.isBlocking()) {
-                    mc.gameMode.attack(mc.player, livingEntity);
-                    if (swingHand.get()) mc.player.swing(InteractionHand.MAIN_HAND, mc.player.getMainHandItem().getAttackAnimation(), false);
+                    performAttack(livingEntity, false);
 
                     shieldState = ShieldState.SwapBack;
                     swapBackTimer = calculateDelay(swapBackDelayMode.get(), swapBackDelayValue.get(),
@@ -411,29 +437,7 @@ public class ZKillaura extends Module {
         if (currHitSpeedMode != HitSpeedMode.None && (mc.player.getAttackStrengthScale(hitSpeed) * 17.0F) < 16)
             return;
 
-        boolean isFallingAttack = mc.player.fallDistance > 0.0
-                && !mc.player.onGround()
-                && !mc.player.onClimbable()
-                && !mc.player.isInWater()
-                && !mc.player.isPassenger();
-        boolean resumeSprint = false;
-        if (sprintReset.get() && isFallingAttack && mc.player.isSprinting()) {
-            resumeSprint = mc.options.keyUp.isDown();
-            mc.player.setSprinting(false);
-            if (mc.getConnection() != null) {
-                mc.getConnection().send(new ServerboundPlayerCommandPacket(mc.player, ServerboundPlayerCommandPacket.Action.STOP_SPRINTING));
-            }
-        }
-
-        mc.gameMode.attack(mc.player, entity);
-        if (swingHand.get()) mc.player.swing(InteractionHand.MAIN_HAND, mc.player.getMainHandItem().getAttackAnimation(), false);
-
-        if (resumeSprint && mc.options.keyUp.isDown()) {
-            mc.player.setSprinting(true);
-            if (mc.getConnection() != null) {
-                mc.getConnection().send(new ServerboundPlayerCommandPacket(mc.player, ServerboundPlayerCommandPacket.Action.START_SPRINTING));
-            }
-        }
+        performAttack(entity, true);
 
         if (currOnFallMode == OnFallMode.RandomValue) {
             float min = Math.min(onFallMinRandomValue.get().floatValue(), onFallMaxRandomValue.get().floatValue());
@@ -446,6 +450,73 @@ public class ZKillaura extends Module {
             float max = Math.max(hitSpeedMinRandomValue.get().floatValue(), hitSpeedMaxRandomValue.get().floatValue());
             randomHitSpeedFloat = min + mc.level.getRandom().nextFloat() * (max - min);
         }
+    }
+
+    private boolean isUsingOffhandItem() {
+        return mc.player.isUsingItem() && mc.player.getUsedItemHand() == InteractionHand.OFF_HAND;
+    }
+
+    private boolean isUsingOffhandShield() {
+        return isUsingOffhandItem() && mc.player.getUseItem().is(Items.SHIELD);
+    }
+
+    private boolean isBlockedByOffhandUse() {
+        if (!respectOffhandUse.get() || !isUsingOffhandItem()) return false;
+        return !(allowOffhandShield.get() && isUsingOffhandShield());
+    }
+
+    private void performAttack(Entity target, boolean allowSprintReset) {
+        boolean resumeOffhandShield = respectOffhandUse.get()
+                && allowOffhandShield.get()
+                && isUsingOffhandShield();
+        if (resumeOffhandShield) {
+            mc.gameMode.releaseUsingItem(mc.player);
+        }
+
+        boolean isFallingAttack = mc.player.fallDistance > 0.0
+                && !mc.player.onGround()
+                && !mc.player.onClimbable()
+                && !mc.player.isInWater()
+                && !mc.player.isPassenger();
+        boolean resumeSprint = false;
+        if (allowSprintReset && sprintReset.get() && isFallingAttack && mc.player.isSprinting()) {
+            resumeSprint = mc.options.keyUp.isDown();
+            mc.player.setSprinting(false);
+            if (mc.getConnection() != null) {
+                mc.getConnection().send(new ServerboundPlayerCommandPacket(mc.player, ServerboundPlayerCommandPacket.Action.STOP_SPRINTING));
+            }
+        }
+
+        mc.gameMode.attack(mc.player, target);
+        if (swingHand.get()) mc.player.swing(InteractionHand.MAIN_HAND, mc.player.getMainHandItem().getAttackAnimation(), false);
+
+        if (resumeSprint && mc.options.keyUp.isDown()) {
+            mc.player.setSprinting(true);
+            if (mc.getConnection() != null) {
+                mc.getConnection().send(new ServerboundPlayerCommandPacket(mc.player, ServerboundPlayerCommandPacket.Action.START_SPRINTING));
+            }
+        }
+
+        if (resumeOffhandShield && mc.player.getOffhandItem().is(Items.SHIELD)) {
+            mc.gameMode.useItem(mc.player, InteractionHand.OFF_HAND);
+        }
+    }
+
+    private boolean isBlockedByCobweb(Vec3 targetPos) {
+        Vec3 start = mc.player.getEyePosition(1);
+        return BlockGetter.traverseBlocks(
+                start,
+                targetPos,
+                null,
+                (ctx, pos) -> {
+                    BlockState state = mc.level.getBlockState(pos);
+                    if (state.is(Blocks.COBWEB)) {
+                        return Boolean.TRUE;
+                    }
+                    return null;
+                },
+                ctx -> Boolean.FALSE
+        );
     }
 
     private void resetShield() {
