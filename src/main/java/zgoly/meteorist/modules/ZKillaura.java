@@ -621,6 +621,17 @@ public class ZKillaura extends Module {
         };
     }
 
+    public boolean isUsingOnFall() {
+        return isActive() && onFallMode.get() != OnFallMode.None;
+    }
+
+    public float getCurrentOnFallThreshold() {
+        OnFallMode mode = onFallMode.get();
+        if (mode == OnFallMode.Value) return onFallValue.get().floatValue();
+        if (mode == OnFallMode.RandomValue) return randomOnFallFloat;
+        return 0.0f;
+    }
+
     public enum OnFallMode {
         None,
         Value,

@@ -12,6 +12,7 @@ import meteordevelopment.meteorclient.gui.widgets.pressable.WMinus;
 import meteordevelopment.meteorclient.settings.*;
 import meteordevelopment.meteorclient.systems.friends.Friends;
 import meteordevelopment.meteorclient.systems.modules.Module;
+import meteordevelopment.meteorclient.systems.modules.Modules;
 import meteordevelopment.meteorclient.systems.modules.combat.BowAimbot;
 import meteordevelopment.meteorclient.utils.entity.EntityAgeTest;
 import meteordevelopment.meteorclient.utils.entity.SortPriority;
@@ -44,6 +45,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.Vec3;
 import zgoly.meteorist.Meteorist;
+import zgoly.meteorist.modules.ZKillaura;
 import zgoly.meteorist.utils.config.MeteoristConfigManager;
 
 import java.util.ArrayList;
@@ -233,6 +235,37 @@ public class ZAimbot extends Module {
             .defaultValue(1)
             .sliderRange(0.1, 10)
             .visible(() -> !instantPitch.get())
+            .build()
+    );
+    private final Setting<Boolean> fallCritBoost = sgAim.add(new BoolSetting.Builder()
+            .name("fall-crit-boost")
+            .description("Aligns aim more aggressively while falling to avoid missing critical hits.")
+            .defaultValue(true)
+            .build()
+    );
+    private final Setting<Boolean> requireZKillauraOnFall = sgAim.add(new BoolSetting.Builder()
+            .name("require-zkillaura-on-fall")
+            .description("Only activates fall-crit-boost when ZKillaura is active with on-fall enabled.")
+            .defaultValue(true)
+            .visible(fallCritBoost::get)
+            .build()
+    );
+    private final Setting<Double> fallAlignMultiplier = sgAim.add(new DoubleSetting.Builder()
+            .name("fall-align-multiplier")
+            .description("Multiplier applied to yaw and pitch alignment speed during fall crit windows.")
+            .defaultValue(2.5)
+            .min(1.0)
+            .sliderRange(1.0, 10.0)
+            .visible(fallCritBoost::get)
+            .build()
+    );
+    private final Setting<Double> fallSnapThreshold = sgAim.add(new DoubleSetting.Builder()
+            .name("fall-snap-threshold")
+            .description("Instantly aligns when past ZKillaura's on-fall threshold and error is within this many degrees (0 disables snapping).")
+            .defaultValue(0.0)
+            .min(0.0)
+            .sliderRange(0.0, 15.0)
+            .visible(fallCritBoost::get)
             .build()
     );
 
@@ -714,37 +747,69 @@ public class ZAimbot extends Module {
         float yawDifference = Mth.wrapDegrees(yaw - player.getYRot());
         float pitchDifference = Mth.wrapDegrees(pitch - player.getXRot());
 
-        if (instantYaw.get()) {
+        boolean isFalling = player.fallDistance > 0.0
+                && !player.onGround()
+                && !player.onClimbable()
+                && !player.isInWater()
+                && !player.isPassenger();
+        boolean fallBoostActive = false;
+        boolean pastOnFallThreshold = false;
+        if (fallCritBoost.get() && isFalling) {
+            ZKillaura killaura = Modules.get().get(ZKillaura.class);
+            boolean onFallOk = !requireZKillauraOnFall.get() || (killaura != null && killaura.isUsingOnFall());
+            if (onFallOk) {
+                fallBoostActive = true;
+                float threshold = (killaura != null && killaura.isUsingOnFall())
+                        ? killaura.getCurrentOnFallThreshold()
+                        : 0.0f;
+                pastOnFallThreshold = player.fallDistance > threshold;
+            }
+        }
+        double alignMultiplier = fallBoostActive ? fallAlignMultiplier.get() : 1.0;
+        double snapThreshold = (fallBoostActive && pastOnFallThreshold) ? fallSnapThreshold.get() : 0.0;
+
+        if (instantYaw.get() || (snapThreshold > 0.0 && Math.abs(yawDifference) <= snapThreshold)) {
             if (aimAxes.get() == AimAxes.Both || aimAxes.get() == AimAxes.OnlyYaw) player.setYRot(yaw);
         } else if (aimAxes.get() == AimAxes.Both || aimAxes.get() == AimAxes.OnlyYaw) {
             float cooldownProgress = syncYawWithCooldown.get() ? mc.player.getAttackStrengthScale(0) : 1;
             float yawSpeedFactor = speedYaw.get().floatValue() / 10;
             if (useTrained) {
-                double step = trainingModel.predictYawStep(yawDifference, yawSpeedFactor, minSamplesPerBin.get());
-                double jitter = trainedHumanization.get() > 0
+                double step = trainingModel.predictYawStep(yawDifference, yawSpeedFactor, minSamplesPerBin.get()) * alignMultiplier;
+                step = clampStepToTarget(step, yawDifference);
+                double jitter = (!fallBoostActive && trainedHumanization.get() > 0)
                         ? random.nextGaussian() * trainingModel.getYawResidualStd() * trainedHumanization.get() * 0.25
                         : 0.0;
                 player.setYRot(player.getYRot() + (float) (step * cooldownProgress + jitter));
             } else {
-                player.setYRot(player.getYRot() + yawDifference * cooldownProgress * yawSpeedFactor);
+                double step = clampStepToTarget(yawDifference * cooldownProgress * yawSpeedFactor * alignMultiplier, yawDifference);
+                player.setYRot(player.getYRot() + (float) step);
             }
         }
 
-        if (instantPitch.get()) {
+        if (instantPitch.get() || (snapThreshold > 0.0 && Math.abs(pitchDifference) <= snapThreshold)) {
             if (aimAxes.get() == AimAxes.Both || aimAxes.get() == AimAxes.OnlyPitch) player.setXRot(pitch);
         } else if (aimAxes.get() == AimAxes.Both || aimAxes.get() == AimAxes.OnlyPitch) {
             float cooldownProgress = syncPitchWithCooldown.get() ? mc.player.getAttackStrengthScale(0) : 1;
             float pitchSpeedFactor = speedPitch.get().floatValue() / 10;
             if (useTrained) {
-                double step = trainingModel.predictPitchStep(pitchDifference, pitchSpeedFactor, minSamplesPerBin.get());
-                double jitter = trainedHumanization.get() > 0
+                double step = trainingModel.predictPitchStep(pitchDifference, pitchSpeedFactor, minSamplesPerBin.get()) * alignMultiplier;
+                step = clampStepToTarget(step, pitchDifference);
+                double jitter = (!fallBoostActive && trainedHumanization.get() > 0)
                         ? random.nextGaussian() * trainingModel.getPitchResidualStd() * trainedHumanization.get() * 0.25
                         : 0.0;
                 player.setXRot(Mth.clamp(player.getXRot() + (float) (step * cooldownProgress + jitter), -90f, 90f));
             } else {
-                player.setXRot(player.getXRot() + pitchDifference * cooldownProgress * pitchSpeedFactor);
+                double step = clampStepToTarget(pitchDifference * cooldownProgress * pitchSpeedFactor * alignMultiplier, pitchDifference);
+                player.setXRot(Mth.clamp(player.getXRot() + (float) step, -90f, 90f));
             }
         }
+    }
+
+    private static double clampStepToTarget(double step, float targetDiff) {
+        if (Math.abs(step) > Math.abs(targetDiff)) {
+            return targetDiff;
+        }
+        return step;
     }
 
     /// @see BowAimbot
