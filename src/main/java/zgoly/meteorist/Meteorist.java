@@ -44,6 +44,7 @@ import zgoly.meteorist.settings.ItemsSetting;
 import zgoly.meteorist.utils.config.MeteoristConfig;
 import zgoly.meteorist.utils.misc.Filterist;
 import zgoly.meteorist.utils.misc.MeteoristStarscript;
+import zgoly.meteorist.modules.zaimbot.ZAimTrainer;
 import zgoly.meteorist.modules.zaimbot.ZAimbot;
 
 import java.util.Random;
@@ -137,6 +138,7 @@ public class Meteorist extends MeteorAddon {
         Modules.get().add(new RangeActions());
         Modules.get().add(new SignSearch());
         Modules.get().add(new ZAimbot());
+        Modules.get().add(new ZAimTrainer());
         Modules.get().add(new ZAutoTotem());
         Modules.get().add(new ZKillaura());
         Modules.get().add(new ZoomPlus());
