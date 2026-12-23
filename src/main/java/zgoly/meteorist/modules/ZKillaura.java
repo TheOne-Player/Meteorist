@@ -8,7 +8,9 @@ import meteordevelopment.meteorclient.utils.entity.EntityAgeTest;
 import meteordevelopment.meteorclient.utils.player.FindItemResult;
 import meteordevelopment.meteorclient.utils.player.InvUtils;
 import meteordevelopment.orbit.EventHandler;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket;
+import net.minecraft.network.protocol.game.ServerboundPunchPacket;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.AgeableMob;
@@ -28,7 +30,11 @@ import net.minecraft.world.entity.monster.zombie.Zombie;
 import net.minecraft.world.entity.monster.zombie.ZombifiedPiglin;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.AttackRange;
+import net.minecraft.world.item.component.PiercingWeapon;
+import net.minecraft.world.item.component.SwingAnimation;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -55,12 +61,19 @@ public class ZKillaura extends Module {
             .defaultValue(EntityTypes.PLAYER)
             .build()
     );
+    private final Setting<Boolean> vanillaRange = sgFilter.add(new BoolSetting.Builder()
+            .name("vanilla-range")
+            .description("Caps attack range to the player's vanilla entity interaction range (3.0 in survival, or item attack_range).")
+            .defaultValue(true)
+            .build()
+    );
     private final Setting<Double> range = sgFilter.add(new DoubleSetting.Builder()
             .name("range")
             .description("The maximum range the entity can be to attack it.")
             .defaultValue(4.5)
             .min(0)
             .sliderMax(6)
+            .visible(() -> !vanillaRange.get())
             .build()
     );
     private final Setting<EntityAgeTest> passiveMobAgeFilter = sgFilter.add(new EnumSetting.Builder<EntityAgeTest>()
@@ -350,20 +363,31 @@ public class ZKillaura extends Module {
     }
 
     @EventHandler
-    private void onTick(TickEvent.Pre event) {
-        if (mc.player.isDeadOrDying() || mc.level == null) return;
+    private void onTick(TickEvent.Post event) {
+        if (mc.player == null || mc.player.isDeadOrDying() || mc.level == null) return;
 
+        // Match vanilla Minecraft.startAttack() / handleKeybinds() guards
+        if (mc.player.isHandsBusy()) return;
+        if (mc.player.isUsingItem() && mc.player.getUsedItemHand() == InteractionHand.MAIN_HAND) return;
         if (isBlockedByOffhandUse()) return;
 
-        Item held = mc.player.getMainHandItem().getItem();
+        ItemStack mainHand = mc.player.getMainHandItem();
+        if (!mainHand.isItemEnabled(mc.level.enabledFeatures())) return;
+        if (mc.player.cannotAttackWithItem(mainHand, 0)) return;
+
+        Item held = mainHand.getItem();
         if (!(itemFilteringMode.get() == OperationMode.Whitelist
                 ? itemWhitelist.get().contains(held)
                 : !itemBlacklist.get().contains(held))) return;
 
-        HitResult hitResult = MeteoristUtils.getCrosshairTarget(mc.player, range.get(), ignoreWalls.get(), this::entityCheck);
+        double effectiveRange = getEffectiveRange(mainHand);
+        HitResult hitResult = MeteoristUtils.getCrosshairTarget(mc.player, effectiveRange, ignoreWalls.get(), this::entityCheck);
         if (hitResult == null || hitResult.getType() != HitResult.Type.ENTITY) return;
 
         if (preventCobwebHits.get() && isBlockedByCobweb(hitResult.getLocation())) return;
+
+        AttackRange attackRange = mainHand.get(DataComponents.ATTACK_RANGE);
+        if (attackRange != null && !attackRange.isInRange(mc.player, hitResult.getLocation())) return;
 
         Entity entity = ((EntityHitResult) hitResult).getEntity();
         LivingEntity livingEntity = entity instanceof LivingEntity ? (LivingEntity) entity : null;
@@ -465,6 +489,13 @@ public class ZKillaura extends Module {
         return !(allowOffhandShield.get() && isUsingOffhandShield());
     }
 
+    private double getEffectiveRange(ItemStack mainHand) {
+        if (!vanillaRange.get()) return range.get();
+        double base = mc.player.entityInteractionRange();
+        AttackRange attackRange = mainHand.get(DataComponents.ATTACK_RANGE);
+        return attackRange != null ? Math.max(base, attackRange.effectiveMaxRange(mc.player)) : base;
+    }
+
     private void performAttack(Entity target, boolean allowSprintReset) {
         boolean resumeOffhandShield = respectOffhandUse.get()
                 && allowOffhandShield.get()
@@ -487,8 +518,21 @@ public class ZKillaura extends Module {
             }
         }
 
-        mc.gameMode.attack(mc.player, target);
-        if (swingHand.get()) mc.player.swing(InteractionHand.MAIN_HAND, mc.player.getMainHandItem().getAttackAnimation(), false);
+        ItemStack mainHand = mc.player.getMainHandItem();
+        SwingAnimation attackAnimation = mainHand.getAttackAnimation();
+        PiercingWeapon piercingWeapon = mainHand.get(DataComponents.PIERCING_WEAPON);
+        if (piercingWeapon != null) {
+            mc.gameMode.piercingAttack(attackAnimation, piercingWeapon);
+        } else {
+            mc.gameMode.attack(mc.player, target);
+            if (swingHand.get()) {
+                mc.player.swing(InteractionHand.MAIN_HAND, attackAnimation, false);
+            }
+            // Required in Minecraft 26.3: vanilla startAttack() sends ServerboundPunchPacket right after swing()
+            if (mc.getConnection() != null) {
+                mc.getConnection().send(ServerboundPunchPacket.INSTANCE);
+            }
+        }
 
         if (resumeSprint && mc.options.keyUp.isDown()) {
             mc.player.setSprinting(true);
@@ -534,7 +578,7 @@ public class ZKillaura extends Module {
 
     private boolean entityCheck(Entity entity) {
         if (entity == mc.player || entity == mc.getCameraEntity()) return false;
-        if (!entity.isAlive()) return false;
+        if (!entity.isAlive() || !entity.isPickable()) return false;
         if (entity instanceof LivingEntity livingEntity && livingEntity.isDeadOrDying()) return false;
         if (!entities.get().contains(entity.getType())) return false;
         if (ignoreNamed.get() && entity.hasCustomName()) return false;
