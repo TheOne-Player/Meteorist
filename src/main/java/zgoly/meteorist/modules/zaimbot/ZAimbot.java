@@ -1,9 +1,11 @@
 package zgoly.meteorist.modules.zaimbot;
 
 import meteordevelopment.meteorclient.events.render.Render3DEvent;
+import meteordevelopment.meteorclient.events.world.TickEvent;
 import meteordevelopment.meteorclient.gui.GuiTheme;
 import meteordevelopment.meteorclient.gui.widgets.WWidget;
 import meteordevelopment.meteorclient.gui.widgets.containers.WContainer;
+import meteordevelopment.meteorclient.gui.widgets.containers.WTable;
 import meteordevelopment.meteorclient.gui.widgets.containers.WVerticalList;
 import meteordevelopment.meteorclient.gui.widgets.pressable.WButton;
 import meteordevelopment.meteorclient.gui.widgets.pressable.WMinus;
@@ -46,7 +48,9 @@ import zgoly.meteorist.utils.config.MeteoristConfigManager;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
+import java.util.Random;
 import java.util.Set;
 
 import static meteordevelopment.meteorclient.gui.renderer.GuiRenderer.COPY;
@@ -55,6 +59,7 @@ import static zgoly.meteorist.utils.MeteoristUtils.calculateFov;
 public class ZAimbot extends Module {
     private final SettingGroup sgFilter = settings.createGroup("Filter");
     private final SettingGroup sgAim = settings.createGroup("Aim");
+    private final SettingGroup sgTraining = settings.createGroup("Training");
 
     private final Setting<Set<EntityType<?>>> entities = sgFilter.add(new EntityTypeListSetting.Builder()
             .name("entities")
@@ -231,10 +236,79 @@ public class ZAimbot extends Module {
             .build()
     );
 
+    private final Setting<AimMode> aimMode = sgTraining.add(new EnumSetting.Builder<AimMode>()
+            .name("aim-mode")
+            .description("Standard uses manual settings, Train passively learns from your gameplay, Trained aims using the learned model.")
+            .defaultValue(AimMode.Standard)
+            .build()
+    );
+    private final Setting<Double> learningRate = sgTraining.add(new DoubleSetting.Builder()
+            .name("learning-rate")
+            .description("EMA learning rate for long-horizon training. Lower values retain a longer history.")
+            .defaultValue(0.005)
+            .min(0.0005)
+            .sliderRange(0.0005, 0.05)
+            .visible(() -> aimMode.get() == AimMode.Train)
+            .build()
+    );
+    private final Setting<Integer> minSamplesPerBin = sgTraining.add(new IntSetting.Builder()
+            .name("min-samples-per-bin")
+            .description("Samples per angular error bin needed for full model confidence.")
+            .defaultValue(40)
+            .min(10)
+            .sliderRange(10, 500)
+            .build()
+    );
+    private final Setting<Double> trainedHumanization = sgTraining.add(new DoubleSetting.Builder()
+            .name("trained-humanization")
+            .description("Scales subtle residual variance learned from your gameplay when in Trained mode.")
+            .defaultValue(0.0)
+            .min(0.0)
+            .sliderMax(1.0)
+            .visible(() -> aimMode.get() == AimMode.Trained)
+            .build()
+    );
+    private final Setting<Boolean> autoLogMetrics = sgTraining.add(new BoolSetting.Builder()
+            .name("auto-log-metrics")
+            .description("Logs a metrics summary to chat at each long-horizon checkpoint (" + AimTrainingModel.CHECKPOINT_INTERVAL + " samples).")
+            .defaultValue(false)
+            .visible(() -> aimMode.get() == AimMode.Train)
+            .build()
+    );
+
     private final List<AimTrajectory> trajectories = new ArrayList<>();
+    private final AimTrainingModel trainingModel = new AimTrainingModel();
+    private final Random random = new Random();
+
+    private boolean hasPrevRotation = false;
+    private float prevYaw = 0f;
+    private float prevPitch = 0f;
 
     public ZAimbot() {
         super(Meteorist.CATEGORY, "z-aimbot", "Smart aimbot that takes many settings into account when targeting.");
+    }
+
+    @Override
+    public void onActivate() {
+        hasPrevRotation = false;
+    }
+
+    @Override
+    public String getInfoString() {
+        return switch (aimMode.get()) {
+            case Standard -> null;
+            case Train -> String.format(Locale.ROOT, "TRAIN %s | %.0f%%",
+                    formatCompactCount(trainingModel.getSampleCount()),
+                    trainingModel.getConfidencePercent(minSamplesPerBin.get()));
+            case Trained -> String.format(Locale.ROOT, "AI %.0f%%",
+                    trainingModel.getConfidencePercent(minSamplesPerBin.get()));
+        };
+    }
+
+    private static String formatCompactCount(long count) {
+        if (count >= 1_000_000) return String.format(Locale.ROOT, "%.1fM", count / 1_000_000.0);
+        if (count >= 1_000) return String.format(Locale.ROOT, "%.1fk", count / 1_000.0);
+        return Long.toString(count);
     }
 
     @Override
@@ -250,6 +324,7 @@ public class ZAimbot extends Module {
         }
 
         tag.put("trajectories", list);
+        tag.put("aimTraining", trainingModel.toTag());
         return tag;
     }
 
@@ -268,6 +343,13 @@ public class ZAimbot extends Module {
             if (trajectoryTag != null) trajectory.fromTag(trajectoryTag);
 
             trajectories.add(trajectory);
+        }
+
+        CompoundTag trainingTag = tag.getCompoundOrEmpty("aimTraining");
+        if (!trainingTag.isEmpty()) {
+            trainingModel.fromTag(trainingTag);
+        } else {
+            trainingModel.reset();
         }
 
         return this;
@@ -344,12 +426,208 @@ public class ZAimbot extends Module {
             fillWidget(theme, list);
         };
 
+        list.add(theme.horizontalSeparator()).expandX();
+        addTrainingMetricsWidget(theme, list);
+
         MeteoristConfigManager.configManager(theme, list, this);
+    }
+
+    private void addTrainingMetricsWidget(GuiTheme theme, WVerticalList list) {
+        var section = list.add(theme.section("Aim Training Metrics", true)).expandX().widget();
+        WTable summary = section.add(theme.table()).expandX().widget();
+
+        addMetricRow(theme, summary, "Mode", aimMode.get().name());
+        addMetricRow(theme, summary, "Samples / Time",
+                trainingModel.getSampleCount() + " (" + trainingModel.getFormattedDuration() + ")");
+        addMetricRow(theme, summary, "Model Confidence",
+                String.format(Locale.ROOT, "%.1f%%", trainingModel.getConfidencePercent(minSamplesPerBin.get())));
+        addMetricRow(theme, summary, "Player Aim MAE / RMSE",
+                String.format(Locale.ROOT, "%.2f° / %.2f°", trainingModel.getPlayerCombinedMae(), trainingModel.getPlayerRmse()));
+        addMetricRow(theme, summary, "Yaw / Pitch MAE",
+                String.format(Locale.ROOT, "%.2f° / %.2f°", trainingModel.getPlayerYawMae(), trainingModel.getPlayerPitchMae()));
+        addMetricRow(theme, summary, "Tracking Acc (<=2.5° / <=5°)",
+                String.format(Locale.ROOT, "%.1f%% / %.1f%%", trainingModel.getTrackingAccuracyTight(), trainingModel.getTrackingAccuracyLoose()));
+        addMetricRow(theme, summary, "Model Fidelity (Dir Match)",
+                String.format(Locale.ROOT, "%.1f%%", trainingModel.getDirectionFidelity()));
+        addMetricRow(theme, summary, "Model Delta MAE / RMSE",
+                String.format(Locale.ROOT, "%.2f° / %.2f°", trainingModel.getModelDeltaMae(), trainingModel.getModelDeltaRmse()));
+        addMetricRow(theme, summary, "Learned Aim Height",
+                String.format(Locale.ROOT, "%.1f%%", trainingModel.getAimHeightRatio() * 100.0));
+        addMetricRow(theme, summary, "Learned Lead Factor",
+                String.format(Locale.ROOT, "%.2f ticks", trainingModel.getPredictionFactor()));
+        addMetricRow(theme, summary, "Mean Gain (Yaw / Pitch)",
+                String.format(Locale.ROOT, "%.3f / %.3f", trainingModel.getMeanYawGain(), trainingModel.getMeanPitchGain()));
+        addMetricRow(theme, summary, "Residual Std (Yaw / Pitch)",
+                String.format(Locale.ROOT, "%.2f° / %.2f°", trainingModel.getYawResidualStd(), trainingModel.getPitchResidualStd()));
+        addMetricRow(theme, summary, "Long-Horizon Trend", trainingModel.getLongHorizonTrendSummary());
+
+        WTable binsTable = section.add(theme.table()).expandX().widget();
+        binsTable.add(theme.label("Error Bin")).expandX();
+        binsTable.add(theme.label("Samples")).expandX();
+        binsTable.add(theme.label("Yaw Gain")).expandX();
+        binsTable.add(theme.label("Pitch Gain")).expandX();
+        binsTable.row();
+
+        for (int i = 0; i < AimTrainingModel.BIN_COUNT; i++) {
+            binsTable.add(theme.label(AimTrainingModel.formatBinLabel(i))).expandX();
+            binsTable.add(theme.label(Long.toString(trainingModel.getBinCount(i)))).expandX();
+            binsTable.add(theme.label(String.format(Locale.ROOT, "%.3f", trainingModel.getYawGain(i)))).expandX();
+            binsTable.add(theme.label(String.format(Locale.ROOT, "%.3f", trainingModel.getPitchGain(i)))).expandX();
+            binsTable.row();
+        }
+
+        WContainer btnRow = section.add(theme.horizontalList()).expandX().widget();
+        WButton refresh = btnRow.add(theme.button("Refresh")).expandX().widget();
+        refresh.action = () -> fillWidget(theme, list);
+
+        WButton print = btnRow.add(theme.button("Print to Chat")).expandX().widget();
+        print.action = this::logTrainingMetrics;
+
+        WButton reset = btnRow.add(theme.button("Reset Training")).expandX().widget();
+        reset.action = () -> {
+            trainingModel.reset();
+            hasPrevRotation = false;
+            fillWidget(theme, list);
+        };
+    }
+
+    private void addMetricRow(GuiTheme theme, WTable table, String name, String value) {
+        table.add(theme.label(name).color(theme.textSecondaryColor())).expandX();
+        table.add(theme.label(value));
+        table.row();
+    }
+
+    private void logTrainingMetrics() {
+        info("Training [%s]: %d samples (%s) | Conf: %.1f%% | Player MAE: %.2f° (RMSE %.2f°) | Acc <=5°: %.1f%% | Fidelity: %.1f%% | Delta MAE: %.2f° | Trend: %s",
+                aimMode.get().name(),
+                trainingModel.getSampleCount(),
+                trainingModel.getFormattedDuration(),
+                trainingModel.getConfidencePercent(minSamplesPerBin.get()),
+                trainingModel.getPlayerCombinedMae(),
+                trainingModel.getPlayerRmse(),
+                trainingModel.getTrackingAccuracyLoose(),
+                trainingModel.getDirectionFidelity(),
+                trainingModel.getModelDeltaMae(),
+                trainingModel.getLongHorizonTrendSummary()
+        );
+    }
+
+    @EventHandler
+    private void onTick(TickEvent.Pre event) {
+        if (mc.player == null || mc.level == null) return;
+        if (aimMode.get() != AimMode.Train) {
+            hasPrevRotation = false;
+            return;
+        }
+
+        float currYaw = mc.player.getYRot();
+        float currPitch = mc.player.getXRot();
+
+        if (!hasPrevRotation) {
+            prevYaw = currYaw;
+            prevPitch = currPitch;
+            hasPrevRotation = true;
+            return;
+        }
+
+        Item heldItem = mc.player.getMainHandItem().getItem();
+        boolean itemAllowed = itemFilteringMode.get() == OperationMode.Blacklist
+                ? !itemBlacklist.get().contains(heldItem)
+                : itemWhitelist.get().contains(heldItem);
+
+        Entity target = itemAllowed ? TargetUtils.get(this::entityCheck, priority.get()) : null;
+        if (target != null) {
+            double targetYaw = Rotations.getYaw(target);
+            double targetPitch = Rotations.getPitch(target, bodyTarget.get());
+
+            double yawError = Mth.wrapDegrees(targetYaw - prevYaw);
+            double pitchError = Mth.wrapDegrees(targetPitch - prevPitch);
+            double actualDYaw = Mth.wrapDegrees(currYaw - prevYaw);
+            double actualDPitch = Mth.wrapDegrees(currPitch - prevPitch);
+
+            // Estimate vertical hitbox height ratio where the player's pitch intersects the target
+            double observedHeightRatio = estimateAimHeightRatio(mc.player, target, currPitch);
+
+            // Estimate instantaneous movement lead ticks when target is moving horizontally
+            double estimatedLead = estimateLeadTicks(mc.player, target, currYaw);
+
+            // Weight ticks where the player is actively attacking higher
+            double weight = mc.options.keyAttack.isDown() ? 2.5 : 1.0;
+
+            AimTrainingModel.Checkpoint cp = trainingModel.recordSample(
+                    yawError,
+                    pitchError,
+                    actualDYaw,
+                    actualDPitch,
+                    observedHeightRatio,
+                    estimatedLead,
+                    weight,
+                    learningRate.get()
+            );
+
+            if (cp != null && autoLogMetrics.get()) {
+                info("Checkpoint %d samples | MAE %.2f° | Acc <=5°: %.1f%% | Fidelity: %.1f%% | Trend: %s",
+                        cp.samples(),
+                        cp.playerMae(),
+                        cp.trackingAccLoose(),
+                        cp.fidelity(),
+                        trainingModel.getLongHorizonTrendSummary()
+                );
+            }
+        }
+
+        prevYaw = currYaw;
+        prevPitch = currPitch;
+    }
+
+    private double estimateAimHeightRatio(LivingEntity player, Entity target, float pitchDeg) {
+        Vec3 eye = player.getEyePosition();
+        double dx = target.getX() - eye.x;
+        double dz = target.getZ() - eye.z;
+        double hDist = Math.hypot(dx, dz);
+        if (hDist < 0.05) return Double.NaN;
+
+        double aimY = eye.y - Math.tan(Math.toRadians(pitchDeg)) * hDist;
+        double height = target.getBoundingBox().getYsize();
+        if (height <= 0.01) return Double.NaN;
+
+        return (aimY - target.getY()) / height;
+    }
+
+    private double estimateLeadTicks(LivingEntity player, Entity target, float yawDeg) {
+        Vec3 vel = target.getDeltaMovement();
+        double hSpeed = Math.hypot(vel.x, vel.z);
+        if (hSpeed < 0.03) return Double.NaN;
+
+        Vec3 eye = player.getEyePosition();
+        double toTargetX = target.getX() - eye.x;
+        double toTargetZ = target.getZ() - eye.z;
+        double dist = Math.hypot(toTargetX, toTargetZ);
+        if (dist < 0.5) return Double.NaN;
+
+        double lookYawRad = Math.toRadians(-yawDeg);
+        double lookX = Math.sin(lookYawRad);
+        double lookZ = Math.cos(lookYawRad);
+
+        // Intersect horizontal look ray with a plane through the target perpendicular to the target direction
+        double dot = lookX * (toTargetX / dist) + lookZ * (toTargetZ / dist);
+        if (dot <= 0.1) return Double.NaN;
+
+        double rayScale = dist / dot;
+        double hitX = eye.x + lookX * rayScale;
+        double hitZ = eye.z + lookZ * rayScale;
+
+        double offsetX = hitX - target.getX();
+        double offsetZ = hitZ - target.getZ();
+        double leadDist = (offsetX * vel.x + offsetZ * vel.z) / hSpeed;
+        double ticks = leadDist / hSpeed;
+        return ticks >= 0.0 && ticks <= 20.0 ? ticks : Double.NaN;
     }
 
     @EventHandler
     private void onRender3D(Render3DEvent event) {
         if (mc.player == null || mc.level == null) return;
+        if (aimMode.get() == AimMode.Train) return;
 
         Entity target = TargetUtils.get(this::entityCheck, priority.get());
 
@@ -411,7 +689,9 @@ public class ZAimbot extends Module {
     }
 
     private void aim(LivingEntity player, Entity target) {
-        Vec3 predictedPos = target.position().add(target.getDeltaMovement().scale(targetMovementPrediction.get()));
+        boolean useTrained = aimMode.get() == AimMode.Trained && trainingModel.getSampleCount() > 0;
+        double prediction = useTrained ? trainingModel.getPredictionFactor() : targetMovementPrediction.get();
+        Vec3 predictedPos = target.position().add(target.getDeltaMovement().scale(prediction));
         float yaw = (float) Rotations.getYaw(predictedPos);
 
         float pitch;
@@ -423,6 +703,10 @@ public class ZAimbot extends Module {
 
         if (matchingTrajectory != null) {
             pitch = calculatePitchWithTrajectory(player, target, matchingTrajectory);
+        } else if (useTrained) {
+            double targetY = predictedPos.y + target.getBoundingBox().getYsize() * trainingModel.getAimHeightRatio();
+            Vec3 aimPoint = new Vec3(predictedPos.x, targetY, predictedPos.z);
+            pitch = (float) Rotations.getPitch(aimPoint);
         } else {
             pitch = (float) Rotations.getPitch(target, bodyTarget.get());
         }
@@ -435,7 +719,15 @@ public class ZAimbot extends Module {
         } else if (aimAxes.get() == AimAxes.Both || aimAxes.get() == AimAxes.OnlyYaw) {
             float cooldownProgress = syncYawWithCooldown.get() ? mc.player.getAttackStrengthScale(0) : 1;
             float yawSpeedFactor = speedYaw.get().floatValue() / 10;
-            player.setYRot(player.getYRot() + yawDifference * cooldownProgress * yawSpeedFactor);
+            if (useTrained) {
+                double step = trainingModel.predictYawStep(yawDifference, yawSpeedFactor, minSamplesPerBin.get());
+                double jitter = trainedHumanization.get() > 0
+                        ? random.nextGaussian() * trainingModel.getYawResidualStd() * trainedHumanization.get() * 0.25
+                        : 0.0;
+                player.setYRot(player.getYRot() + (float) (step * cooldownProgress + jitter));
+            } else {
+                player.setYRot(player.getYRot() + yawDifference * cooldownProgress * yawSpeedFactor);
+            }
         }
 
         if (instantPitch.get()) {
@@ -443,7 +735,15 @@ public class ZAimbot extends Module {
         } else if (aimAxes.get() == AimAxes.Both || aimAxes.get() == AimAxes.OnlyPitch) {
             float cooldownProgress = syncPitchWithCooldown.get() ? mc.player.getAttackStrengthScale(0) : 1;
             float pitchSpeedFactor = speedPitch.get().floatValue() / 10;
-            player.setXRot(player.getXRot() + pitchDifference * cooldownProgress * pitchSpeedFactor);
+            if (useTrained) {
+                double step = trainingModel.predictPitchStep(pitchDifference, pitchSpeedFactor, minSamplesPerBin.get());
+                double jitter = trainedHumanization.get() > 0
+                        ? random.nextGaussian() * trainingModel.getPitchResidualStd() * trainedHumanization.get() * 0.25
+                        : 0.0;
+                player.setXRot(Mth.clamp(player.getXRot() + (float) (step * cooldownProgress + jitter), -90f, 90f));
+            } else {
+                player.setXRot(player.getXRot() + pitchDifference * cooldownProgress * pitchSpeedFactor);
+            }
         }
     }
 
@@ -477,5 +777,11 @@ public class ZAimbot extends Module {
         Both,
         OnlyYaw,
         OnlyPitch
+    }
+
+    public enum AimMode {
+        Standard,
+        Train,
+        Trained
     }
 }

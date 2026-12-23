@@ -39,6 +39,11 @@ Meterorist-One continues development of Meteorist, providing modules, commands, 
 - **`allow-offhand-shield`** *(on by default, when `respect-offhand-use` is enabled)*: Toggleable exclusion for offhand shields that briefly drops the shield, lands the attack immediately, and re-engages the shield right after.
 - **`prevent-cobweb-hits`** *(on by default)*: Prevents attacking targets through cobwebs.
 
+### ZAimbot (`26.3`)
+- **`aim-mode`** (`Standard` / `Train` / `Trained`, default `Standard`): Adds a passive long-horizon training mode that learns your aiming curve (6 angular error bins), vertical hitbox preference, movement lead factor, and residual variance directly from gameplay, plus a `Trained` mode that aims using the learned model.
+- **Persistent Training Data**: Saved automatically in module NBT across sessions and configs.
+- **Live Performance Metrics** (in module GUI & chat summary): Tracks sample count, active duration, coverage confidence, player yaw/pitch/combined MAE & RMSE, tracking accuracy (`<=2.5°` / `<=5°`), model directional fidelity, delta MAE/RMSE, per-bin response gains, and long-horizon checkpoint trends (`Reset Training`, `Refresh`, and `Print to Chat` buttons included).
+
 <a id="requirements"></a>
 
 ## 📦 Requirements
