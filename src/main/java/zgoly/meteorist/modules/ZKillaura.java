@@ -8,6 +8,7 @@ import meteordevelopment.meteorclient.utils.entity.EntityAgeTest;
 import meteordevelopment.meteorclient.utils.player.FindItemResult;
 import meteordevelopment.meteorclient.utils.player.InvUtils;
 import meteordevelopment.orbit.EventHandler;
+import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.AgeableMob;
@@ -187,6 +188,13 @@ public class ZKillaura extends Module {
             .defaultValue(0)
             .sliderRange(-10, 10)
             .visible(() -> hitSpeedMode.get() == HitSpeedMode.RandomValue)
+            .build()
+    );
+
+    private final Setting<Boolean> sprintReset = sgAttack.add(new BoolSetting.Builder()
+            .name("sprint-reset")
+            .description("Stops sprinting just before a falling attack and re-engages it after if moving forward, guaranteeing a critical hit.")
+            .defaultValue(true)
             .build()
     );
 
@@ -403,8 +411,29 @@ public class ZKillaura extends Module {
         if (currHitSpeedMode != HitSpeedMode.None && (mc.player.getAttackStrengthScale(hitSpeed) * 17.0F) < 16)
             return;
 
+        boolean isFallingAttack = mc.player.fallDistance > 0.0
+                && !mc.player.onGround()
+                && !mc.player.onClimbable()
+                && !mc.player.isInWater()
+                && !mc.player.isPassenger();
+        boolean resumeSprint = false;
+        if (sprintReset.get() && isFallingAttack && mc.player.isSprinting()) {
+            resumeSprint = mc.options.keyUp.isDown();
+            mc.player.setSprinting(false);
+            if (mc.getConnection() != null) {
+                mc.getConnection().send(new ServerboundPlayerCommandPacket(mc.player, ServerboundPlayerCommandPacket.Action.STOP_SPRINTING));
+            }
+        }
+
         mc.gameMode.attack(mc.player, entity);
         if (swingHand.get()) mc.player.swing(InteractionHand.MAIN_HAND, mc.player.getMainHandItem().getAttackAnimation(), false);
+
+        if (resumeSprint && mc.options.keyUp.isDown()) {
+            mc.player.setSprinting(true);
+            if (mc.getConnection() != null) {
+                mc.getConnection().send(new ServerboundPlayerCommandPacket(mc.player, ServerboundPlayerCommandPacket.Action.START_SPRINTING));
+            }
+        }
 
         if (currOnFallMode == OnFallMode.RandomValue) {
             float min = Math.min(onFallMinRandomValue.get().floatValue(), onFallMaxRandomValue.get().floatValue());
