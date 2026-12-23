@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "id": "meteorist",
   "version": "${version}",
-  "name": "Meterorist-One",
-  "description": "Meterorist-One is a continuation of the archived Meteorist project — a handy multi-tool add-on for Meteor Client, packed with utilities for everyday gameplay.",
+  "name": "Meteorist-One",
+  "description": "Meteorist-One is a continuation of the archived Meteorist project — a handy multi-tool add-on for Meteor Client, packed with utilities for everyday gameplay.",
   "authors": [
     "TheOne-Player",
     "Zgoly"

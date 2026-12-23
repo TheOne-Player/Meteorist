@@ -1,6 +1,6 @@
 <div align="center">
 
-# Meterorist-One
+# Meteorist-One
 
 **A continuation of the archived [Zgoly/Meteorist](https://github.com/Zgoly/Meteorist) project.**
 
@@ -12,7 +12,7 @@ Free and open-source add-on for [Meteor Client](https://meteorclient.com), packe
 </div>
 
 > [!NOTE]
-> **Meterorist-One** is a fork/continuation of the archived [Meteorist](https://github.com/Zgoly/Meteorist) repository originally created by Zgoly.
+> **Meteorist-One** is a fork/continuation of the archived [Meteorist](https://github.com/Zgoly/Meteorist) repository originally created by Zgoly.
 
 ## 📑 Table of Contents
 
@@ -27,7 +27,7 @@ Free and open-source add-on for [Meteor Client](https://meteorclient.com), packe
 
 ## 📖 About
 
-Meterorist-One continues development of Meteorist, providing modules, commands, and HUD elements for [Meteor Client](https://meteorclient.com).
+Meteorist-One continues development of Meteorist, providing modules, commands, and HUD elements for [Meteor Client](https://meteorclient.com).
 
 <a id="changes-from-upstream"></a>
 
@@ -65,7 +65,7 @@ Meterorist-One continues development of Meteorist, providing modules, commands, 
 
 1. Install [Fabric Loader](https://fabricmc.net/use/installer/) for your Minecraft version.
 2. Install [Meteor Client](https://meteorclient.com/) into your `mods` folder.
-3. Build or download the Meterorist-One JAR (`meterorist-one-<version>.jar`) and drop it into your `.minecraft/mods` folder.
+3. Build or download the Meteorist-One JAR (`meteorist-one-<version>.jar`) and drop it into your `.minecraft/mods` folder.
 4. Launch Minecraft using the Fabric profile.
 
 <a id="building-from-source"></a>
@@ -112,7 +112,7 @@ The compiled JAR will be in `build/libs/`.
 
 This project is licensed under the [GNU General Public License v3.0][repo-license].
 
-Original project by [Zgoly](https://github.com/Zgoly/Meteorist). Continued as **Meterorist-One** by [TheOne-Player](https://github.com/TheOne-Player/Meteorist).
+Original project by [Zgoly](https://github.com/Zgoly/Meteorist). Continued as **Meteorist-One** by [TheOne-Player](https://github.com/TheOne-Player/Meteorist).
 
 [shield-repo-license]: https://img.shields.io/github/license/TheOne-Player/Meteorist?style=flat&labelColor=001932&color=001932
 [repo-license]: https://github.com/TheOne-Player/Meteorist/blob/main/LICENSE

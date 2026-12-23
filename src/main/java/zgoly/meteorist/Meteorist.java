@@ -49,21 +49,21 @@ import zgoly.meteorist.modules.zaimbot.ZAimbot;
 import java.util.Random;
 
 public class Meteorist extends MeteorAddon {
-    public static final Logger LOG = LoggerFactory.getLogger("Meterorist-One");
+    public static final Logger LOG = LoggerFactory.getLogger("Meteorist-One");
 
-    public static final Category CATEGORY = new Category("Meterorist-One", Items.FIRE_CHARGE::getDefaultInstance);
-    public static final Category DEV_CATEGORY = new Category("Meterorist-One Dev", Items.REPEATING_COMMAND_BLOCK::getDefaultInstance);
+    public static final Category CATEGORY = new Category("Meteorist-One", Items.FIRE_CHARGE::getDefaultInstance);
+    public static final Category DEV_CATEGORY = new Category("Meteorist-One Dev", Items.REPEATING_COMMAND_BLOCK::getDefaultInstance);
 
-    public static final HudGroup HUD_GROUP = new HudGroup("Meterorist-One");
+    public static final HudGroup HUD_GROUP = new HudGroup("Meteorist-One");
     private static final String[] MESSAGES = {
-            "Meterorist-One is coming",
-            "Meterorist-One enabled",
-            "Meterorist-One is here",
-            "Meterorist-One will save us",
-            "Meterorist-One joined the game",
-            "Meterorist-One is ready to go",
-            "Meterorist-One is on the move",
-            "Meterorist-One... Was never real?"
+            "Meteorist-One is coming",
+            "Meteorist-One enabled",
+            "Meteorist-One is here",
+            "Meteorist-One will save us",
+            "Meteorist-One joined the game",
+            "Meteorist-One is ready to go",
+            "Meteorist-One is on the move",
+            "Meteorist-One... Was never real?"
     };
 
     public static String MOD_ID = "meteorist";
